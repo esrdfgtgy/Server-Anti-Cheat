@@ -14,7 +14,7 @@ minecraft {
     mappings channel: mapping_channel, version: mapping_version
     runs {
         configureEach {
-            workingDir project.file('run')
+            workingDir.convention layout.projectDirectory.dir('run')
             systemProperty 'forge.logging.console.level', 'info'
         }
         register('server') {
