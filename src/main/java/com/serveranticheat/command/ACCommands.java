@@ -6,6 +6,7 @@ import com.serveranticheat.data.PlayerRecord;
 
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.brigadier.exceptions.SimpleCommandExceptionType;
 
@@ -22,39 +23,49 @@ import java.util.regex.Pattern;
 
 public final class ACCommands {
 
-    private static final SimpleCommandExceptionType
-            PLAYER_NOT_FOUND = new SimpleCommandExceptionType(
+    private static final SimpleCommandExceptionType PLAYER_NOT_FOUND =
+            new SimpleCommandExceptionType(
                     Component.literal("بازیکن پیدا نشد.")
             );
 
-    private static final SimpleCommandExceptionType
-            INVALID_TIME = new SimpleCommandExceptionType(
-                    Component.literal("زمان نامعتبر است. مثال: 30m یا 2h یا 1d یا perm")
+    private static final SimpleCommandExceptionType INVALID_TIME =
+            new SimpleCommandExceptionType(
+                    Component.literal(
+                            "زمان نامعتبر است. مثال: 30m یا 2h یا 1d یا perm"
+                    )
             );
 
-    private ACCommands() {}
+    private ACCommands() {
+    }
 
-    public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
+    public static void register(
+            CommandDispatcher<CommandSourceStack> dispatcher
+    ) {
 
-        dispatcher.register(
+        LiteralArgumentBuilder<CommandSourceStack> root =
                 Commands.literal("sac")
-                        .requires(source -> source.hasPermission(2))
+                        .requires(source -> source.hasPermission(2));
 
-                        // Player status
-                        .then(Commands.literal("status")
-                                .then(Commands.argument(
+        // STATUS COMMAND
+        root.then(
+                Commands.literal("status")
+                        .then(
+                                Commands.argument(
                                         "player",
                                         GameProfileArgument.gameProfile()
                                 ).executes(context -> {
 
                                     NameAndId player = one(
                                             GameProfileArgument.getGameProfiles(
-                                                    context, "player"
+                                                    context,
+                                                    "player"
                                             )
                                     );
 
                                     PlayerRecord record =
-                                            ServerAntiCheat.DATA.find(player.id());
+                                            ServerAntiCheat.DATA.find(
+                                                    player.id()
+                                            );
 
                                     if (record == null) {
                                         context.getSource().sendSuccess(
@@ -63,6 +74,7 @@ public final class ACCommands {
                                                 ),
                                                 false
                                         );
+
                                         return 1;
                                     }
 
@@ -80,18 +92,22 @@ public final class ACCommands {
 
                                     return 1;
                                 })
-                        ))
+                        )
+        );
 
-                        // Unban player
-                        .then(Commands.literal("unban")
-                                .then(Commands.argument(
+        // UNBAN COMMAND
+        root.then(
+                Commands.literal("unban")
+                        .then(
+                                Commands.argument(
                                         "player",
                                         GameProfileArgument.gameProfile()
                                 ).executes(context -> {
 
                                     NameAndId player = one(
                                             GameProfileArgument.getGameProfiles(
-                                                    context, "player"
+                                                    context,
+                                                    "player"
                                             )
                                     );
 
@@ -106,18 +122,22 @@ public final class ACCommands {
 
                                     return 1;
                                 })
-                        ))
+                        )
+        );
 
-                        // Reset player history
-                        .then(Commands.literal("reset")
-                                .then(Commands.argument(
+        // RESET COMMAND
+        root.then(
+                Commands.literal("reset")
+                        .then(
+                                Commands.argument(
                                         "player",
                                         GameProfileArgument.gameProfile()
                                 ).executes(context -> {
 
                                     NameAndId player = one(
                                             GameProfileArgument.getGameProfiles(
-                                                    context, "player"
+                                                    context,
+                                                    "player"
                                             )
                                     );
 
@@ -132,52 +152,63 @@ public final class ACCommands {
 
                                     return 1;
                                 })
-                        ))
+                        )
+        );
 
-                        // Manual ban
-                        .then(Commands.literal("ban")
-                                .then(Commands.argument(
+        // MANUAL BAN COMMAND
+        root.then(
+                Commands.literal("ban")
+                        .then(
+                                Commands.argument(
                                         "player",
                                         GameProfileArgument.gameProfile()
                                 )
-                                .then(Commands.argument(
-                                        "time",
-                                        StringArgumentType.word()
-                                ).executes(context -> {
+                                .then(
+                                        Commands.argument(
+                                                "time",
+                                                StringArgumentType.word()
+                                        ).executes(context -> {
 
-                                    NameAndId player = one(
-                                            GameProfileArgument.getGameProfiles(
-                                                    context, "player"
-                                            )
-                                    );
+                                            NameAndId player = one(
+                                                    GameProfileArgument.getGameProfiles(
+                                                            context,
+                                                            "player"
+                                                    )
+                                            );
 
-                                    String time = StringArgumentType.getString(
-                                            context, "time"
-                                    );
+                                            String time =
+                                                    StringArgumentType.getString(
+                                                            context,
+                                                            "time"
+                                                    );
 
-                                    long duration = parseTime(time);
+                                            long duration = parseTime(time);
 
-                                    ServerAntiCheat.DATA.manualBan(
-                                            player.id(),
-                                            player.name(),
-                                            duration
-                                    );
+                                            ServerAntiCheat.DATA.manualBan(
+                                                    player.id(),
+                                                    player.name(),
+                                                    duration
+                                            );
 
-                                    context.getSource().sendSuccess(
-                                            () -> Component.literal(
-                                                    "محرومیت مدیریتی ثبت شد."
-                                            ),
-                                            true
-                                    );
+                                            context.getSource().sendSuccess(
+                                                    () -> Component.literal(
+                                                            "محرومیت مدیریتی ثبت شد."
+                                                    ),
+                                                    true
+                                            );
 
-                                    return 1;
-                                })))
-                        ))
+                                            return 1;
+                                        })
+                                )
+                        )
         );
+
+        dispatcher.register(root);
     }
 
-    private static NameAndId one(Collection<NameAndId> players)
-            throws CommandSyntaxException {
+    private static NameAndId one(
+            Collection<NameAndId> players
+    ) throws CommandSyntaxException {
 
         if (players.isEmpty()) {
             throw PLAYER_NOT_FOUND.create();
@@ -186,8 +217,9 @@ public final class ACCommands {
         return players.iterator().next();
     }
 
-    private static long parseTime(String value)
-            throws CommandSyntaxException {
+    private static long parseTime(
+            String value
+    ) throws CommandSyntaxException {
 
         if (value.equalsIgnoreCase("perm")) {
             return -1;
