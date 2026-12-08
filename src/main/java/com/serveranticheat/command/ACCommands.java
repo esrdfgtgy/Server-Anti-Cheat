@@ -5,7 +5,6 @@ import com.serveranticheat.data.PlayerRecord;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.arguments.GameProfileArgument;
-import net.minecraft.server.players.GameProfileCache;
 import com.mojang.authlib.GameProfile;
 import java.util.Collection;
 import java.util.concurrent.TimeUnit;
