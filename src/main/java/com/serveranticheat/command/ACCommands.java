@@ -1,25 +1,224 @@
+
 package com.serveranticheat.command;
 
 import com.serveranticheat.ServerAntiCheat;
 import com.serveranticheat.data.PlayerRecord;
+
+import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.exceptions.CommandSyntaxException;
+import com.mojang.brigadier.exceptions.SimpleCommandExceptionType;
+
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.arguments.GameProfileArgument;
-import com.mojang.authlib.GameProfile;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.players.NameAndId;
+
 import java.util.Collection;
 import java.util.concurrent.TimeUnit;
-import java.util.regex.*;
-import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public final class ACCommands {
+
+    private static final SimpleCommandExceptionType
+            PLAYER_NOT_FOUND = new SimpleCommandExceptionType(
+                    Component.literal("بازیکن پیدا نشد.")
+            );
+
+    private static final SimpleCommandExceptionType
+            INVALID_TIME = new SimpleCommandExceptionType(
+                    Component.literal("زمان نامعتبر است. مثال: 30m یا 2h یا 1d یا perm")
+            );
+
     private ACCommands() {}
-    public static void register(com.mojang.brigadier.CommandDispatcher<CommandSourceStack> d) {
-        d.register(Commands.literal("sac").requires(s->s.hasPermission(2))
-          .then(Commands.literal("status").then(Commands.argument("player",GameProfileArgument.gameProfile()).executes(c->{GameProfile gp=one(GameProfileArgument.getGameProfiles(c,"player"));PlayerRecord r=ServerAntiCheat.DATA.find(gp.getId());if(r==null){c.getSource().sendSuccess(()->net.minecraft.network.chat.Component.literal("برای این بازیکن سابقه‌ای ثبت نشده است."),false);return 1;}String msg="بازیکن: "+r.lastName+" | تخلفات: "+r.violations+" | آخرین دلیل: "+r.lastReason+" | بن دائمی: "+r.permanentBan+" | پایان بن: "+r.bannedUntil;c.getSource().sendSuccess(()->net.minecraft.network.chat.Component.literal(msg),false);return 1;})))
-          .then(Commands.literal("unban").then(Commands.argument("player",GameProfileArgument.gameProfile()).executes(c->{GameProfile gp=one(GameProfileArgument.getGameProfiles(c,"player"));ServerAntiCheat.DATA.unban(gp.getId());c.getSource().sendSuccess(()->net.minecraft.network.chat.Component.literal("بن بازیکن لغو شد."),true);return 1;})))
-          .then(Commands.literal("reset").then(Commands.argument("player",GameProfileArgument.gameProfile()).executes(c->{GameProfile gp=one(GameProfileArgument.getGameProfiles(c,"player"));ServerAntiCheat.DATA.reset(gp.getId());c.getSource().sendSuccess(()->net.minecraft.network.chat.Component.literal("مرحله و سابقه مجازات بازنشانی شد."),true);return 1;})))
-          .then(Commands.literal("ban").then(Commands.argument("player",GameProfileArgument.gameProfile()).then(Commands.argument("time",net.minecraft.commands.arguments.StringArgumentType.word()).executes(c->{GameProfile gp=one(GameProfileArgument.getGameProfiles(c,"player"));String t=net.minecraft.commands.arguments.StringArgumentType.getString(c,"time");long ms=parseTime(t);ServerAntiCheat.DATA.manualBan(gp.getId(),gp.getName(),ms);c.getSource().sendSuccess(()->net.minecraft.network.chat.Component.literal("محرومیت مدیریتی ثبت شد."),true);return 1;})))));
+
+    public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
+
+        dispatcher.register(
+                Commands.literal("sac")
+                        .requires(source -> source.hasPermission(2))
+
+                        // Player status
+                        .then(Commands.literal("status")
+                                .then(Commands.argument(
+                                        "player",
+                                        GameProfileArgument.gameProfile()
+                                ).executes(context -> {
+
+                                    NameAndId player = one(
+                                            GameProfileArgument.getGameProfiles(
+                                                    context, "player"
+                                            )
+                                    );
+
+                                    PlayerRecord record =
+                                            ServerAntiCheat.DATA.find(player.id());
+
+                                    if (record == null) {
+                                        context.getSource().sendSuccess(
+                                                () -> Component.literal(
+                                                        "برای این بازیکن سابقه‌ای ثبت نشده است."
+                                                ),
+                                                false
+                                        );
+                                        return 1;
+                                    }
+
+                                    String message =
+                                            "بازیکن: " + record.lastName
+                                            + " | تخلفات: " + record.violations
+                                            + " | آخرین دلیل: " + record.lastReason
+                                            + " | بن دائمی: " + record.permanentBan
+                                            + " | پایان بن: " + record.bannedUntil;
+
+                                    context.getSource().sendSuccess(
+                                            () -> Component.literal(message),
+                                            false
+                                    );
+
+                                    return 1;
+                                })
+                        ))
+
+                        // Unban player
+                        .then(Commands.literal("unban")
+                                .then(Commands.argument(
+                                        "player",
+                                        GameProfileArgument.gameProfile()
+                                ).executes(context -> {
+
+                                    NameAndId player = one(
+                                            GameProfileArgument.getGameProfiles(
+                                                    context, "player"
+                                            )
+                                    );
+
+                                    ServerAntiCheat.DATA.unban(player.id());
+
+                                    context.getSource().sendSuccess(
+                                            () -> Component.literal(
+                                                    "بن بازیکن لغو شد."
+                                            ),
+                                            true
+                                    );
+
+                                    return 1;
+                                })
+                        ))
+
+                        // Reset player history
+                        .then(Commands.literal("reset")
+                                .then(Commands.argument(
+                                        "player",
+                                        GameProfileArgument.gameProfile()
+                                ).executes(context -> {
+
+                                    NameAndId player = one(
+                                            GameProfileArgument.getGameProfiles(
+                                                    context, "player"
+                                            )
+                                    );
+
+                                    ServerAntiCheat.DATA.reset(player.id());
+
+                                    context.getSource().sendSuccess(
+                                            () -> Component.literal(
+                                                    "مرحله و سابقه مجازات بازنشانی شد."
+                                            ),
+                                            true
+                                    );
+
+                                    return 1;
+                                })
+                        ))
+
+                        // Manual ban
+                        .then(Commands.literal("ban")
+                                .then(Commands.argument(
+                                        "player",
+                                        GameProfileArgument.gameProfile()
+                                )
+                                .then(Commands.argument(
+                                        "time",
+                                        StringArgumentType.word()
+                                ).executes(context -> {
+
+                                    NameAndId player = one(
+                                            GameProfileArgument.getGameProfiles(
+                                                    context, "player"
+                                            )
+                                    );
+
+                                    String time = StringArgumentType.getString(
+                                            context, "time"
+                                    );
+
+                                    long duration = parseTime(time);
+
+                                    ServerAntiCheat.DATA.manualBan(
+                                            player.id(),
+                                            player.name(),
+                                            duration
+                                    );
+
+                                    context.getSource().sendSuccess(
+                                            () -> Component.literal(
+                                                    "محرومیت مدیریتی ثبت شد."
+                                            ),
+                                            true
+                                    );
+
+                                    return 1;
+                                })))
+                        ))
+        );
     }
-    private static GameProfile one(Collection<GameProfile> p){if(p.isEmpty())throw new IllegalArgumentException("Player not found");return p.iterator().next();}
-    private static long parseTime(String s){if(s.equalsIgnoreCase("perm"))return -1;Matcher m=Pattern.compile("(\\d+)([smhd])",Pattern.CASE_INSENSITIVE).matcher(s);if(!m.matches())throw new IllegalArgumentException("Use 30m, 2h, 1d or perm");long n=Long.parseLong(m.group(1));return switch(m.group(2).toLowerCase()){case "s"->TimeUnit.SECONDS.toMillis(n);case "m"->TimeUnit.MINUTES.toMillis(n);case "h"->TimeUnit.HOURS.toMillis(n);default->TimeUnit.DAYS.toMillis(n);};}
+
+    private static NameAndId one(Collection<NameAndId> players)
+            throws CommandSyntaxException {
+
+        if (players.isEmpty()) {
+            throw PLAYER_NOT_FOUND.create();
+        }
+
+        return players.iterator().next();
+    }
+
+    private static long parseTime(String value)
+            throws CommandSyntaxException {
+
+        if (value.equalsIgnoreCase("perm")) {
+            return -1;
+        }
+
+        Matcher matcher = Pattern
+                .compile("(\\d+)([smhd])", Pattern.CASE_INSENSITIVE)
+                .matcher(value);
+
+        if (!matcher.matches()) {
+            throw INVALID_TIME.create();
+        }
+
+        long amount;
+
+        try {
+            amount = Long.parseLong(matcher.group(1));
+        } catch (NumberFormatException exception) {
+            throw INVALID_TIME.create();
+        }
+
+        if (amount <= 0) {
+            throw INVALID_TIME.create();
+        }
+
+        return switch (matcher.group(2).toLowerCase()) {
+            case "s" -> TimeUnit.SECONDS.toMillis(amount);
+            case "m" -> TimeUnit.MINUTES.toMillis(amount);
+            case "h" -> TimeUnit.HOURS.toMillis(amount);
+            case "d" -> TimeUnit.DAYS.toMillis(amount);
+            default -> throw INVALID_TIME.create();
+        };
+    }
 }
