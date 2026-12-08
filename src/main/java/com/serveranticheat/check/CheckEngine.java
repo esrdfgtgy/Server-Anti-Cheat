@@ -2,10 +2,13 @@
 package com.serveranticheat.check;
 
 import com.serveranticheat.ServerAntiCheat;
+
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.chat.Component;
+
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.player.AttackEntityEvent;
 import net.minecraftforge.event.entity.player.PlayerEvent;
@@ -17,204 +20,318 @@ import java.util.concurrent.ConcurrentHashMap;
 
 public final class CheckEngine {
 
-    private static final class State {
-        double lastX, lastY, lastZ;
-        int ticks, flags, attacks, fastBreaks, oreSamples, hiddenOreSamples;
-        long lastFlag, windowStart, lastAttack;
-        String pending = "";
+    private static final class Evidence {
+        int flags;
         long pendingUntil;
     }
 
-    private final Map<UUID, State> states = new ConcurrentHashMap<>();
+    private static final class State {
+        double lastX, lastY, lastZ;
+
+        int ticks;
+        int attacks;
+        int fastBreaks;
+        int oreSamples;
+        int hiddenOreSamples;
+
+        long windowStart;
+        long lastAttack;
+
+        final Map<String, Evidence> evidence = new HashMap<>();
+    }
+
+    private final Map<UUID, State> states =
+            new ConcurrentHashMap<>();
 
     public CheckEngine() {
         TickEvent.PlayerTickEvent.Post.BUS.addListener(this::onTick);
     }
 
-    private void flag(ServerPlayer p, State s, String check, String detail) {
+    private void flag(
+            ServerPlayer player,
+            State state,
+            String check,
+            String detail
+    ) {
+
         long now = System.currentTimeMillis();
 
-        if (!check.equals(s.pending) || now > s.pendingUntil) {
-            s.pending = check;
-            s.pendingUntil = now + 20_000L;
-            s.flags = 0;
-        }
-
-        s.flags++;
-        s.lastFlag = now;
-
-        ServerAntiCheat.LOGGER.warn(
-            "[Server Anti-Cheat] Suspicious {}: {} ({}) evidence={}/3",
-            check, p.getGameProfile().getName(), detail, s.flags
+        Evidence evidence = state.evidence.computeIfAbsent(
+                check,
+                key -> new Evidence()
         );
 
-        if (s.flags == 1) {
-            p.sendSystemMessage(
-                net.minecraft.network.chat.Component.literal(
-                    "[Server Anti-Cheat] رفتار مشکوک شناسایی شد؛ لطفاً از ابزار غیرمجاز استفاده نکنید."
-                )
+        if (now > evidence.pendingUntil) {
+            evidence.flags = 0;
+        }
+
+        evidence.pendingUntil = now + 20_000L;
+        evidence.flags++;
+
+        ServerAntiCheat.LOGGER.warn(
+                "[Server Anti-Cheat] Suspicious {}: {} ({}) evidence={}/3",
+                check,
+                player.getGameProfile().name(),
+                detail,
+                evidence.flags
+        );
+
+        if (evidence.flags == 1) {
+            player.sendSystemMessage(
+                    Component.literal(
+                            "[Server Anti-Cheat] رفتار مشکوک شناسایی شد؛ "
+                                    + "لطفاً از ابزار غیرمجاز استفاده نکنید."
+                    )
             );
         }
 
-        if (s.flags >= 3) {
-            s.flags = 0;
-            s.pending = "";
-            ServerAntiCheat.DATA.violation(p, check + ": " + detail);
+        if (evidence.flags >= 3) {
+            state.evidence.remove(check);
+
+            ServerAntiCheat.DATA.violation(
+                    player,
+                    check + ": " + detail
+            );
         }
     }
 
     @SubscribeEvent
-    public void onLogin(PlayerEvent.PlayerLoggedInEvent e) {
-        if (e.getEntity() instanceof ServerPlayer p) {
-            states.put(p.getUUID(), new State());
-            ServerAntiCheat.DATA.enforceLogin(p);
+    public void onLogin(PlayerEvent.PlayerLoggedInEvent event) {
+
+        if (event.getEntity() instanceof ServerPlayer player) {
+
+            states.put(player.getUUID(), new State());
+
+            ServerAntiCheat.DATA.enforceLogin(player);
         }
     }
 
     @SubscribeEvent
-    public void onLogout(PlayerEvent.PlayerLoggedOutEvent e) {
-        states.remove(e.getEntity().getUUID());
+    public void onLogout(PlayerEvent.PlayerLoggedOutEvent event) {
+        states.remove(event.getEntity().getUUID());
     }
 
-    private void onTick(TickEvent.PlayerTickEvent.Post e) {
-        if (!(e.player() instanceof ServerPlayer p)
-                || p.isSpectator()
-                || p.isCreative()) {
+    private void onTick(TickEvent.PlayerTickEvent.Post event) {
+
+        if (!(event.player() instanceof ServerPlayer player)
+                || player.isSpectator()
+                || player.isCreative()) {
             return;
         }
 
-        State s = states.computeIfAbsent(p.getUUID(), k -> new State());
+        State state = states.computeIfAbsent(
+                player.getUUID(),
+                key -> new State()
+        );
 
-        double x = p.getX();
-        double y = p.getY();
-        double z = p.getZ();
+        double x = player.getX();
+        double y = player.getY();
+        double z = player.getZ();
 
-        if (s.ticks > 0 && p.level().isLoaded(p.blockPosition())) {
-            double dx = x - s.lastX;
-            double dz = z - s.lastZ;
-            double dy = y - s.lastY;
+        if (state.ticks > 0
+                && player.level().isLoaded(player.blockPosition())) {
+
+            double dx = x - state.lastX;
+            double dz = z - state.lastZ;
+            double dy = y - state.lastY;
+
             double horizontal = Math.sqrt(dx * dx + dz * dz);
 
-            boolean exempt = p.isFallFlying()
-                    || p.isPassenger()
-                    || p.isSwimming()
-                    || p.getAbilities().mayfly
-                    || p.isInWater()
-                    || p.isInLava();
+            boolean exempt =
+                    player.isFallFlying()
+                    || player.isPassenger()
+                    || player.isSwimming()
+                    || player.getAbilities().mayfly
+                    || player.isInWater()
+                    || player.isInLava();
 
-            if (!exempt && p.onGround()
+            // Speed check
+            if (!exempt
+                    && player.onGround()
                     && horizontal > 0.82
-                    && p.getFoodData().getFoodLevel() > 0) {
-                flag(p, s, "Speed",
-                        String.format(Locale.ROOT,
-                                "horizontal movement %.2f/tick", horizontal));
+                    && player.getFoodData().getFoodLevel() > 0) {
+
+                flag(
+                        player,
+                        state,
+                        "Speed",
+                        String.format(
+                                Locale.ROOT,
+                                "horizontal movement %.2f/tick",
+                                horizontal
+                        )
+                );
             }
 
-            if (!exempt && !p.onGround()
-                    && !p.isInWater()
-                    && !p.isInLava()
+            // Fly check
+            if (!exempt
+                    && !player.onGround()
+                    && !player.isInWater()
+                    && !player.isInLava()
                     && dy > 0.95
-                    && !p.getAbilities().flying) {
-                flag(p, s, "Fly", "unusual upward movement");
+                    && !player.getAbilities().flying) {
+
+                flag(
+                        player,
+                        state,
+                        "Fly",
+                        "unusual upward movement"
+                );
             }
         }
 
-        s.lastX = x;
-        s.lastY = y;
-        s.lastZ = z;
-        s.ticks++;
+        state.lastX = x;
+        state.lastY = y;
+        state.lastZ = z;
+
+        state.ticks++;
     }
 
     @SubscribeEvent
-    public void onAttack(AttackEntityEvent e) {
-        if (!(e.getEntity() instanceof ServerPlayer p)
-                || p.isCreative()
-                || p.isSpectator()) {
+    public void onAttack(AttackEntityEvent event) {
+
+        if (!(event.getEntity() instanceof ServerPlayer player)
+                || player.isCreative()
+                || player.isSpectator()) {
             return;
         }
 
-        State s = states.computeIfAbsent(p.getUUID(), k -> new State());
+        State state = states.computeIfAbsent(
+                player.getUUID(),
+                key -> new State()
+        );
 
-        double reach = p.distanceTo(e.getTarget());
+        // Reach check
+        double reach = player.distanceTo(event.getTarget());
 
-        if (reach > 3.65 && !p.isPassenger()) {
-            flag(p, s, "Reach",
-                    String.format(Locale.ROOT, "attack distance %.2f", reach));
+        if (reach > 3.65 && !player.isPassenger()) {
+
+            flag(
+                    player,
+                    state,
+                    "Reach",
+                    String.format(
+                            Locale.ROOT,
+                            "attack distance %.2f",
+                            reach
+                    )
+            );
         }
 
         long now = System.currentTimeMillis();
 
-        if (now - s.windowStart > 1000) {
-            s.windowStart = now;
-            s.attacks = 0;
+        // Attack frequency tracking
+        if (now - state.windowStart > 1000) {
+            state.windowStart = now;
+            state.attacks = 0;
         }
 
-        s.attacks++;
+        state.attacks++;
 
-        if (s.attacks > 18) {
-            flag(p, s, "AutoClicker",
-                    "more than 18 attack events in one second");
+        // AutoClicker check
+        if (state.attacks > 18) {
+
+            flag(
+                    player,
+                    state,
+                    "AutoClicker",
+                    "more than 18 attack events in one second"
+            );
         }
 
-        if (now - s.lastAttack < 35) {
-            flag(p, s, "KillAura", "very high attack frequency");
+        // KillAura frequency indicator
+        if (state.lastAttack != 0
+                && now - state.lastAttack < 35) {
+
+            flag(
+                    player,
+                    state,
+                    "KillAura",
+                    "very high attack frequency"
+            );
         }
 
-        s.lastAttack = now;
+        state.lastAttack = now;
     }
 
     @SubscribeEvent
-    public void onBreak(BlockEvent.BreakEvent e) {
-        if (!(e.getPlayer() instanceof ServerPlayer p)
-                || p.isCreative()
-                || p.isSpectator()) {
+    public void onBreak(BlockEvent.BreakEvent event) {
+
+        if (!(event.getPlayer() instanceof ServerPlayer player)
+                || player.isCreative()
+                || player.isSpectator()) {
             return;
         }
 
-        State s = states.computeIfAbsent(p.getUUID(), k -> new State());
+        State state = states.computeIfAbsent(
+                player.getUUID(),
+                key -> new State()
+        );
 
-        if (p.getMainHandItem().getDestroySpeed(
-                p.level().getBlockState(e.getPos())) > 25.0F) {
+        // FastBreak check
+        float destroySpeed = player.getMainHandItem().getDestroySpeed(
+                player.level().getBlockState(event.getPos())
+        );
 
-            s.fastBreaks++;
+        if (destroySpeed > 25.0F) {
 
-            if (s.fastBreaks >= 4) {
-                s.fastBreaks = 0;
-                flag(p, s, "FastBreak",
-                        "repeated high destroy-speed block breaks");
+            state.fastBreaks++;
+
+            if (state.fastBreaks >= 4) {
+
+                state.fastBreaks = 0;
+
+                flag(
+                        player,
+                        state,
+                        "FastBreak",
+                        "repeated high destroy-speed block breaks"
+                );
             }
         }
 
+        // X-Ray check
         String blockPath = BuiltInRegistries.BLOCK
-                .getKey(e.getState().getBlock()).getPath();
+                .getKey(event.getState().getBlock())
+                .getPath();
 
         if (blockPath.contains("_ore")) {
-            s.oreSamples++;
+
+            state.oreSamples++;
 
             int solidSides = 0;
-            BlockPos pos = e.getPos();
+            BlockPos pos = event.getPos();
 
-            for (Direction dir : Direction.values()) {
-                BlockPos near = pos.relative(dir);
+            for (Direction direction : Direction.values()) {
 
-                if (p.level().getBlockState(near)
-                        .isSolidRender(p.level(), near)) {
+                BlockPos near = pos.relative(direction);
+
+                if (player.level()
+                        .getBlockState(near)
+                        .isSolidRender()) {
+
                     solidSides++;
                 }
             }
 
             if (solidSides >= 4) {
-                s.hiddenOreSamples++;
+                state.hiddenOreSamples++;
             }
 
-            if (s.oreSamples >= 8) {
-                if (s.hiddenOreSamples >= 7) {
-                    flag(p, s, "X-Ray",
-                            "high proportion of ores mined while enclosed");
+            if (state.oreSamples >= 8) {
+
+                if (state.hiddenOreSamples >= 7) {
+
+                    flag(
+                            player,
+                            state,
+                            "X-Ray",
+                            "high proportion of ores mined while enclosed"
+                    );
                 }
 
-                s.oreSamples = 0;
-                s.hiddenOreSamples = 0;
+                state.oreSamples = 0;
+                state.hiddenOreSamples = 0;
             }
         }
     }
