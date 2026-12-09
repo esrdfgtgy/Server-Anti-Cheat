@@ -8,6 +8,9 @@ import com.google.gson.reflect.TypeToken;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.network.chat.Component;
+import net.minecraft.ChatFormatting;
+import net.minecraft.world.scores.PlayerTeam;
+import net.minecraft.world.scores.Scoreboard;
 
 import java.io.IOException;
 import java.lang.reflect.Type;
@@ -118,6 +121,8 @@ public final class PlayerDataStore {
         long now = System.currentTimeMillis();
 
         record.violations++;
+        record.cheaterTag = true;
+        applyCheaterTag(player);
         record.lastViolationAt = now;
         record.lastReason = reason;
         record.lastName = player.getGameProfile().name();
@@ -160,6 +165,40 @@ public final class PlayerDataStore {
                 record.violations,
                 punishment
         );
+    }
+
+    /** Adds the persistent red prefix used by vanilla nametags and the TAB list. */
+    public void applyCheaterTag(ServerPlayer player) {
+        if (server == null) return;
+        PlayerRecord record = records.get(player.getUUID());
+        if (record == null || !record.cheaterTag) return;
+
+        Scoreboard scoreboard = server.getScoreboard();
+        PlayerTeam team = scoreboard.getPlayerTeam("sac_cheaters");
+        if (team == null) {
+            team = scoreboard.addPlayerTeam("sac_cheaters");
+            team.setPlayerPrefix(Component.literal("[CHEATER] ").withStyle(ChatFormatting.RED));
+        }
+        scoreboard.addPlayerToTeam(player.getScoreboardName(), team);
+    }
+
+    /** Removes the persistent cheater marker without changing violation history. */
+    public void unmark(UUID id) {
+        PlayerRecord record = records.get(id);
+        if (record == null) return;
+        record.cheaterTag = false;
+        if (server != null) {
+            ServerPlayer online = server.getPlayerList().getPlayer(id);
+            if (online != null) {
+                PlayerTeam team = server.getScoreboard().getPlayerTeam("sac_cheaters");
+                if (team != null) server.getScoreboard().removePlayerFromTeam(online.getScoreboardName(), team);
+            }
+        }
+        save();
+    }
+
+    public void applyTagOnJoin(ServerPlayer player) {
+        applyCheaterTag(player);
     }
 
     public void unban(UUID id) {

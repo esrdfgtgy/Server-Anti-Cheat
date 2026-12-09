@@ -125,6 +125,18 @@ public final class ACCommands {
                         )
         );
 
+        // UNMARK COMMAND (operator permission is required by the /sac root)
+        root.then(
+                Commands.literal("unmark")
+                        .then(Commands.argument("player", GameProfileArgument.gameProfile())
+                                .executes(context -> {
+                                    NameAndId player = one(GameProfileArgument.getGameProfiles(context, "player"));
+                                    ServerAntiCheat.DATA.unmark(player.id());
+                                    context.getSource().sendSuccess(() -> Component.literal("نشان CHEATER حذف شد."), true);
+                                    return 1;
+                                }))
+        );
+
         // RESET COMMAND
         root.then(
                 Commands.literal("reset")

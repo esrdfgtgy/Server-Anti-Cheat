@@ -8,6 +8,7 @@ public final class PlayerRecord {
     public int violations;
     public long bannedUntil;
     public boolean permanentBan;
+    public boolean cheaterTag;
     public String lastReason = "";
     public long lastViolationAt;
     public PlayerRecord() {}
